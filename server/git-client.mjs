@@ -110,35 +110,46 @@ export function resolveAuthForProject(project, dataDir, env = process.env) {
     return null;
   }
 
-  const credsPath = path.join(path.resolve(dataDir), "credentials.json");
-  let stat;
-  try {
-    stat = fs.statSync(credsPath);
-  } catch (err) {
-    if (err && err.code === "ENOENT") {
-      return null;
+  const candidatePaths = [path.join(path.resolve(dataDir), "credentials.json")];
+  const hasExplicitDataDirOverride =
+    env && typeof env.OVERLEAF_DATA_DIR === "string" && env.OVERLEAF_DATA_DIR.trim() !== "";
+  if (!hasExplicitDataDirOverride) {
+    const sharedCredsPath = path.join(os.homedir(), ".antigravity-overleaf", "credentials.json");
+    if (sharedCredsPath !== candidatePaths[0]) {
+      candidatePaths.push(sharedCredsPath);
     }
-    throw err;
   }
 
-  if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) {
-    throw new Error(
-      `Insecure permissions on "${credsPath}"; credentials.json must have mode 0600.`,
-    );
-  }
+  for (const credsPath of candidatePaths) {
+    let stat;
+    try {
+      stat = fs.statSync(credsPath);
+    } catch (err) {
+      if (err && err.code === "ENOENT") {
+        continue;
+      }
+      throw err;
+    }
 
-  const parsedCreds = JSON.parse(fs.readFileSync(credsPath, "utf8"));
-  if (!parsedCreds || typeof parsedCreds !== "object" || Array.isArray(parsedCreds)) {
-    throw new Error(`Invalid credentials.json format at "${credsPath}".`);
-  }
+    if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) {
+      throw new Error(
+        `Insecure permissions on "${credsPath}"; credentials.json must have mode 0600.`,
+      );
+    }
 
-  const rawFileToken =
-    typeof parsedCreds[envVarName] === "string"
-      ? parsedCreds[envVarName]
-      : "";
-  const fileToken = rawFileToken.trim();
-  if (fileToken) {
-    return { username: "git", token: fileToken };
+    const parsedCreds = JSON.parse(fs.readFileSync(credsPath, "utf8"));
+    if (!parsedCreds || typeof parsedCreds !== "object" || Array.isArray(parsedCreds)) {
+      throw new Error(`Invalid credentials.json format at "${credsPath}".`);
+    }
+
+    const rawFileToken =
+      typeof parsedCreds[envVarName] === "string"
+        ? parsedCreds[envVarName]
+        : "";
+    const fileToken = rawFileToken.trim();
+    if (fileToken) {
+      return { username: "git", token: fileToken };
+    }
   }
 
   return null;
@@ -195,10 +206,10 @@ export function createAskpassScript() {
 }
 
 function pushSecretWithTrimmed(target, value) {
-  if (typeof value === "string" && value.length > 0) {
+  if (typeof value === "string" && value.trim().length > 0) {
     target.push(value);
     const trimmed = value.trim();
-    if (trimmed && trimmed !== value) {
+    if (trimmed !== value) {
       target.push(trimmed);
     }
   }

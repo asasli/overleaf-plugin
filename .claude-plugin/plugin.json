@@ -1,0 +1,15 @@
+{
+  "name": "overleaf",
+  "displayName": "Overleaf",
+  "version": "0.2.0",
+  "description": "Read, edit, highlight AI-authored prose in color, and upload plots to Overleaf LaTeX projects via official Git MCP (Paid/Self-Hosted) or ZIP/Browser workflows (Free), with read-only defaults.",
+  "author": {
+    "name": "Argyro Sasli",
+    "url": "https://github.com/asasli"
+  },
+  "homepage": "https://github.com/asasli/overleaf-plugin#readme",
+  "repository": "https://github.com/asasli/overleaf-plugin",
+  "license": "MIT",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}

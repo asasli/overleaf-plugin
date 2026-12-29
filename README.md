@@ -1,9 +1,9 @@
-# Overleaf Plugin for Antigravity
+# Overleaf Plugin for Antigravity, Claude Code & Codex
 
-Read, review, edit, highlight LLM-authored prose in color, and upload plots to **Overleaf** LaTeX projects safely from Antigravity.
+Read, review, edit, highlight LLM-authored prose in color, and upload plots to **Overleaf** LaTeX projects safely from **Google Antigravity**, **Claude Code / Claude Desktop**, and **OpenAI Codex**.
 
-- **Paid / Institutional / Server Pro:** Fast local MCP server (`overleaf-git`) over Overleaf's official Git bridge (`git.overleaf.com` or self-hosted Git URL).
-- **Free Overleaf accounts:** Safe, Marketplace-compliant workflows using Antigravity's built-in **Browser** subagent (native login) or **Local / ZIP** export–import.
+- **Paid / Institutional / Server Pro:** Fast local stdio MCP server (`overleaf-git`) over Overleaf's official Git bridge (`git.overleaf.com` or self-hosted Git URL). Works identically across Antigravity, Claude Code, Claude Desktop, and Codex.
+- **Free Overleaf accounts:** Safe workflows using Antigravity's built-in **Browser** subagent (native login) or **Local / ZIP** export–import (works on every agent).
 - **Safety first:** Read-only by default across every mode, explicit user approval before unlocking writes, uploading plots, or pushing commits, zero `overleaf_session2` cookie scraping, and zero external npm dependencies.
 
 ## Feature Matrix
@@ -22,14 +22,52 @@ Read, review, edit, highlight LLM-authored prose in color, and upload plots to *
 - **Node.js >= 18** (zero npm packages to install; pure ESM standard library).
 - **Git** installed on `PATH` (for Paid / Institutional / Self-Hosted Git MCP mode).
 
+## Installation (Antigravity, Claude Code, Claude Desktop & Codex)
+
+### Google Antigravity
+- **Marketplace:** Install **Overleaf** from **Plugins → Marketplace** (or install locally with `agy plugin install ./overleaf-plugin` / copy into `~/.gemini/config/plugins/overleaf`).
+- Uses root `plugin.json`, `mcp_config.json`, `rules/AGENTS.md`, and `skills/overleaf/`.
+
+### Claude Code
+Clone the repository and load it directly as a Claude Code plugin (uses `.claude-plugin/plugin.json`, `.mcp.json`, and `skills/overleaf/`):
+```bash
+git clone https://github.com/asasli/overleaf-plugin.git ~/.claude/plugins/overleaf-plugin
+claude --plugin-dir ~/.claude/plugins/overleaf-plugin
+```
+Or register the MCP server standalone:
+```bash
+claude mcp add overleaf-git -- node ~/.claude/plugins/overleaf-plugin/server/index.mjs
+```
+
+### Claude Desktop
+Add to `claude_desktop_config.json`:
+```json
+{
+  "mcpServers": {
+    "overleaf-git": {
+      "command": "node",
+      "args": ["/absolute/path/to/overleaf-plugin/server/index.mjs"]
+    }
+  }
+}
+```
+
+### OpenAI Codex
+Uses `.codex-plugin/plugin.json`, `.codex-plugin/mcp.json`, `skills/overleaf/`, and `rules/AGENTS.md`. Clone the repo and register the MCP server in `~/.codex/config.toml` (and symlink `skills/overleaf` into `~/.codex/skills/` or `.agents/skills/` if not loading via a Codex marketplace):
+```toml
+[mcp_servers.overleaf-git]
+command = "node"
+args = ["/absolute/path/to/overleaf-plugin/server/index.mjs"]
+```
+
 ## Paid / Institutional / Self-Hosted Git Setup
 
 1. Generate a Git Authentication Token (`olp_...`) in Overleaf Account Settings (`https://www.overleaf.com/user/settings`) under **Git Integration**.
-2. Save your token locally (mode `0600`, typing hidden, never pasted into chat) so the `overleaf-git` stdio MCP server can authenticate to `git.overleaf.com`:
+2. Save your token **once** in `~/.antigravity-overleaf/credentials.json` (mode `0600`, typing hidden, never pasted into chat) — this shared file works automatically across **Antigravity, Claude Code, Claude Desktop, and Codex**:
    ```bash
-   printf "Enter OVERLEAF_GIT_TOKEN (typing hidden): " && read -rs val && echo && mkdir -p "$HOME/.gemini/antigravity/plugin_data/overleaf" && umask 077 && node -e 'const fs=require("fs"); const p=process.env.HOME+"/.gemini/antigravity/plugin_data/overleaf/credentials.json"; fs.writeFileSync(p, JSON.stringify({OVERLEAF_GIT_TOKEN: process.argv[1].trim()}, null, 2)+"\n", {mode:0o600}); console.log("Saved to", p, "(len:", process.argv[1].trim().length, ")");' "$val" && unset val
+   printf "Enter OVERLEAF_GIT_TOKEN (typing hidden): " && read -rs val && echo && mkdir -p "$HOME/.antigravity-overleaf" && umask 077 && node -e 'const fs=require("fs"); const p=process.env.HOME+"/.antigravity-overleaf/credentials.json"; fs.writeFileSync(p, JSON.stringify({OVERLEAF_GIT_TOKEN: process.argv[1].trim()}, null, 2)+"\n", {mode:0o600}); console.log("Saved to", p, "(len:", process.argv[1].trim().length, ")");' "$val" && unset val
    ```
-   - Alternatively, export `OVERLEAF_GIT_TOKEN` in the environment that launches Antigravity, or store it in `<dataDir>/credentials.json` (mode `0600`).
+   - Alternatively, export `OVERLEAF_GIT_TOKEN` in your environment, or store it in `<PLUGIN_DATA>/credentials.json` (mode `0600`, e.g., `~/.gemini/antigravity/plugin_data/overleaf/credentials.json`).
    - For self-hosted Overleaf / Server Pro remotes, leave `authMode` as `"credential-helper"` (the default for non-`git.overleaf.com` hosts); `OVERLEAF_GIT_TOKEN` is **never** sent to custom hosts.
 3. Persistent plugin state lives in:
    `OVERLEAF_DATA_DIR` → expanded `PLUGIN_DATA` → `~/.antigravity-overleaf/` (mode `0700`).

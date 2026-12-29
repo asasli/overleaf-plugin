@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 
@@ -41,7 +42,7 @@ import {
 
 const SERVER_INFO = Object.freeze({
   name: "overleaf-git",
-  version: "0.1.1",
+  version: "0.2.0",
 });
 
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
@@ -526,10 +527,10 @@ function collectFilesRecursive(repoDir, rootAbsDir, { extensionFilter = null } =
 }
 
 function pushSecretWithTrimmed(target, value) {
-  if (typeof value === "string" && value.length > 0) {
+  if (typeof value === "string" && value.trim().length > 0) {
     target.push(value);
     const trimmed = value.trim();
-    if (trimmed && trimmed !== value) {
+    if (trimmed !== value) {
       target.push(trimmed);
     }
   }
@@ -557,19 +558,27 @@ function collectKnownSecrets(dataDir, extraSecrets = []) {
     // Best-effort secret collection only.
   }
 
-  try {
-    const credsPath = path.join(path.resolve(dataDir), "credentials.json");
-    const stat = fs.statSync(credsPath);
-    if (process.platform === "win32" || (stat.mode & 0o077) === 0) {
-      const parsed = JSON.parse(fs.readFileSync(credsPath, "utf8"));
-      if (isPlainObject(parsed)) {
-        for (const value of Object.values(parsed)) {
-          pushSecretWithTrimmed(secrets, value);
+  const credsCandidates = [path.join(path.resolve(dataDir), "credentials.json")];
+  if (!process.env.OVERLEAF_DATA_DIR?.trim()) {
+    const sharedCredsPath = path.join(os.homedir(), ".antigravity-overleaf", "credentials.json");
+    if (sharedCredsPath !== credsCandidates[0]) {
+      credsCandidates.push(sharedCredsPath);
+    }
+  }
+  for (const credsPath of credsCandidates) {
+    try {
+      const stat = fs.statSync(credsPath);
+      if (process.platform === "win32" || (stat.mode & 0o077) === 0) {
+        const parsed = JSON.parse(fs.readFileSync(credsPath, "utf8"));
+        if (isPlainObject(parsed)) {
+          for (const value of Object.values(parsed)) {
+            pushSecretWithTrimmed(secrets, value);
+          }
         }
       }
+    } catch {
+      // Best-effort secret collection only.
     }
-  } catch {
-    // Best-effort secret collection only.
   }
 
   return secrets;

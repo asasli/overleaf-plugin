@@ -111,7 +111,7 @@ describe("Antigravity Overleaf plugin bundle", () => {
     }
 
     assert.equal(manifest.displayName, "Overleaf");
-    assert.equal(manifest.version, "0.1.1");
+    assert.equal(manifest.version, "0.2.0");
     assert.match(manifest.version, SEMVER_RE);
     assert.equal(typeof manifest.description, "string");
     assert.ok(manifest.description.trim().length >= 20);
@@ -149,6 +149,35 @@ describe("Antigravity Overleaf plugin bundle", () => {
     assert.ok(width > 0 && height > 0, "viewBox width and height must be positive");
     assert.equal(width, height, "assets/logo.svg viewBox must be a 1:1 square");
     assert.match(svg, /<(?:path|circle|rect|polygon|polyline|ellipse|line)\b/);
+  });
+
+  it("ships valid Claude Code and Codex plugin manifests with matching versions", () => {
+    const rootManifest = readPluginJson("plugin.json");
+    const pkg = readPluginJson("package.json");
+    const claudeManifest = readPluginJson(".claude-plugin/plugin.json");
+    const claudeMcp = readPluginJson(".mcp.json");
+    const codexManifest = readPluginJson(".codex-plugin/plugin.json");
+    const codexMcp = readPluginJson(".codex-plugin/mcp.json");
+
+    assert.equal(pkg.version, rootManifest.version);
+    assert.equal(claudeManifest.name, "overleaf");
+    assert.equal(claudeManifest.version, rootManifest.version);
+    assert.equal(claudeManifest.skills, "./skills/");
+    assert.equal(claudeManifest.mcpServers, "./.mcp.json");
+    assert.equal(claudeMcp.mcpServers["overleaf-git"].command, "node");
+    assert.deepEqual(claudeMcp.mcpServers["overleaf-git"].args, ["${CLAUDE_PLUGIN_ROOT}/server/index.mjs"]);
+
+    assert.equal(codexManifest.name, "overleaf");
+    assert.equal(codexManifest.version, rootManifest.version);
+    assert.equal(codexManifest.skills, "./skills/");
+    assert.equal(codexManifest.mcpServers, "./.codex-plugin/mcp.json");
+    assert.equal(codexMcp.mcpServers["overleaf-git"].command, "node");
+    assert.deepEqual(codexMcp.mcpServers["overleaf-git"].args, ["server/index.mjs"]);
+
+    const readme = readPluginFile("README.md");
+    assert.match(readme, /Claude Code/);
+    assert.match(readme, /Claude Desktop/);
+    assert.match(readme, /OpenAI Codex/);
   });
 
   it("does not ship auth.json for stdio MCP auth and documents 0600 credentials.json setup", () => {
