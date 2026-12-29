@@ -524,4 +524,41 @@ describe("isPlainProse and wrapPlainProse", () => {
     assert.equal(wrapPlainProse("\\section{Intro}"), "\\section{Intro}");
     assert.equal(wrapPlainProse("\\aiedit{Already wrapped}"), "\\aiedit{Already wrapped}");
   });
+
+  it("places closing brace on next line when prose ends with an active % comment", () => {
+    const withNewline = "Revised sentence. % note\n";
+    const wrappedWithNewline = wrapPlainProse(withNewline);
+    assert.equal(wrappedWithNewline, "\\aiedit{Revised sentence. % note\n}");
+    assert.ok(!wrappedWithNewline.includes("\n\n"));
+    assert.deepEqual(lintAiEditContent(wrappedWithNewline), { valid: true, errors: [] });
+    assert.equal(acceptAiEdits(wrappedWithNewline).content, withNewline);
+    assert.equal(wrapPlainProse(wrappedWithNewline), wrappedWithNewline);
+
+    const withTrailingSpacesAndNewline = "Revised sentence. % note \n";
+    const wrappedSpaces = wrapPlainProse(withTrailingSpacesAndNewline);
+    assert.equal(wrappedSpaces, "\\aiedit{Revised sentence. % note \n}");
+    assert.deepEqual(lintAiEditContent(wrappedSpaces), { valid: true, errors: [] });
+    assert.equal(acceptAiEdits(wrappedSpaces).content, withTrailingSpacesAndNewline);
+
+    const withCrlf = "Revised sentence. % note\r\n";
+    const wrappedCrlf = wrapPlainProse(withCrlf);
+    assert.equal(wrappedCrlf, "\\aiedit{Revised sentence. % note\r\n}");
+    assert.deepEqual(lintAiEditContent(wrappedCrlf), { valid: true, errors: [] });
+    assert.equal(acceptAiEdits(wrappedCrlf).content, withCrlf);
+
+    const withoutNewline = "Revised sentence. % note";
+    const wrappedWithoutNewline = wrapPlainProse(withoutNewline);
+    assert.equal(wrappedWithoutNewline, "\\aiedit{Revised sentence. % note\n}");
+    assert.deepEqual(lintAiEditContent(wrappedWithoutNewline), { valid: true, errors: [] });
+    assert.equal(acceptAiEdits(wrappedWithoutNewline).content, "Revised sentence. % note\n");
+
+    const commentWithBrace = "See x % note with }\n";
+    const wrappedCommentBrace = wrapPlainProse(commentWithBrace);
+    assert.equal(wrappedCommentBrace, "\\aiedit{See x % note with }\n}");
+    assert.deepEqual(lintAiEditContent(wrappedCommentBrace), { valid: true, errors: [] });
+    assert.equal(acceptAiEdits(wrappedCommentBrace).content, commentWithBrace);
+
+    const escapedPercent = "100\\% accurate.";
+    assert.equal(wrapPlainProse(escapedPercent), "\\aiedit{100\\% accurate.}");
+  });
 });

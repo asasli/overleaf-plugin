@@ -1217,6 +1217,19 @@ export function wrapPlainProse(text) {
   }
 
   if (!isPlainProse(inner)) return text;
+
+  const lastNewlineIdx = inner.lastIndexOf("\n");
+  const lastLine = lastNewlineIdx >= 0 ? inner.slice(lastNewlineIdx + 1) : inner;
+  if (findUnescapedCommentStart(lastLine) >= 0) {
+    const trailingEolMatch = trailing.match(/^([ \t]*\r?\n)([\s\S]*)$/);
+    if (trailingEolMatch) {
+      const [, eol, restTrailing] = trailingEolMatch;
+      return `${leading}\\aiedit{${inner}${eol}}${restTrailing}`;
+    }
+    const eol = inner.includes("\r\n") ? "\r\n" : "\n";
+    return `${leading}\\aiedit{${inner}${eol}}${trailing}`;
+  }
+
   return `${leading}\\aiedit{${inner}}${trailing}`;
 }
 
