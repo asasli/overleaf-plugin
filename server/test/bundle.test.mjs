@@ -111,7 +111,7 @@ describe("Antigravity Overleaf plugin bundle", () => {
     }
 
     assert.equal(manifest.displayName, "Overleaf");
-    assert.equal(manifest.version, "0.1.0");
+    assert.equal(manifest.version, "0.1.1");
     assert.match(manifest.version, SEMVER_RE);
     assert.equal(typeof manifest.description, "string");
     assert.ok(manifest.description.trim().length >= 20);
@@ -151,25 +151,18 @@ describe("Antigravity Overleaf plugin bundle", () => {
     assert.match(svg, /<(?:path|circle|rect|polygon|polyline|ellipse|line)\b/);
   });
 
-  it("has a valid optional overleaf API-key provider in auth.json", () => {
-    const auth = readPluginJson("auth.json");
-
-    assert.ok(auth && typeof auth === "object" && !Array.isArray(auth));
-    assert.ok(auth.providers && typeof auth.providers === "object");
-
-    const provider = auth.providers.overleaf;
-    assert.ok(provider && typeof provider === "object", "Missing providers.overleaf");
-    assert.equal(provider.type, "api_key");
-    assert.equal(provider.delivery, "env");
-    assert.equal(provider.optional, true);
-    assert.ok(Array.isArray(provider.domains));
-    assert.ok(provider.domains.includes("git.overleaf.com"));
-    assert.deepEqual(provider.env, { OVERLEAF_GIT_TOKEN: "{key}" });
-    assert.equal(typeof provider.description, "string");
-    assert.ok(provider.description.trim().length > 0);
-    assert.equal(typeof provider.setupInstructions, "string");
-    assert.ok(provider.setupInstructions.trim().length > 0);
-    assert.equal(provider.setupUrl, "https://www.overleaf.com/user/settings");
+  it("does not ship auth.json for stdio MCP auth and documents 0600 credentials.json setup", () => {
+    assert.equal(
+      fs.existsSync(path.join(PLUGIN_ROOT, "auth.json")),
+      false,
+      "auth.json must not be shipped because Antigravity auth.json env injection does not feed stdio MCP servers",
+    );
+    const readme = readPluginFile("README.md");
+    assert.match(readme, /credentials\.json/);
+    assert.match(readme, /0600/);
+    assert.match(readme, /olp_/);
+    const skill = readPluginFile("skills/overleaf/SKILL.md");
+    assert.match(skill, /credentials\.json/);
   });
 
   it("has a clean mcp_config.json without hardcoded secrets or empty env overrides", () => {

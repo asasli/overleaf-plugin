@@ -41,7 +41,7 @@ import {
 
 const SERVER_INFO = Object.freeze({
   name: "overleaf-git",
-  version: "0.1.0",
+  version: "0.1.1",
 });
 
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);

@@ -1,7 +1,7 @@
 {
   "name": "overleaf",
   "displayName": "Overleaf",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Read, edit, and upload plots to Overleaf LaTeX projects via official Git MCP (Paid/Self-Hosted) or Browser/ZIP workflows (Free), with read-only defaults and opt-in colored AI edits.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

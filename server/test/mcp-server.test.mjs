@@ -247,7 +247,7 @@ describe("overleaf-git MCP stdio server", () => {
     assert.equal(init.jsonrpc, "2.0");
     assert.equal(init.error, undefined);
     assert.ok(typeof init.result.protocolVersion === "string" && init.result.protocolVersion.length > 0);
-    assert.deepEqual(init.result.serverInfo, { name: "overleaf-git", version: "0.1.0" });
+    assert.deepEqual(init.result.serverInfo, { name: "overleaf-git", version: "0.1.1" });
     assert.deepEqual(init.result.capabilities, { tools: {} });
 
     client.notify("notifications/initialized");

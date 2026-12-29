@@ -24,9 +24,12 @@ Read, review, edit, highlight LLM-authored prose in color, and upload plots to *
 
 ## Paid / Institutional / Self-Hosted Git Setup
 
-1. Generate a Git Authentication Token in Overleaf Account Settings (`https://www.overleaf.com/user/settings`) under **Git Integration**.
-2. Configure the optional **Overleaf** provider from `auth.json` in Antigravity's Plugins Manager (this supplies `OVERLEAF_GIT_TOKEN` strictly for `git.overleaf.com`).
-   - Alternatively, export `OVERLEAF_GIT_TOKEN` in your environment, or store it in `<dataDir>/credentials.json` with mode `0600`.
+1. Generate a Git Authentication Token (`olp_...`) in Overleaf Account Settings (`https://www.overleaf.com/user/settings`) under **Git Integration**.
+2. Save your token locally (mode `0600`, typing hidden, never pasted into chat) so the `overleaf-git` stdio MCP server can authenticate to `git.overleaf.com`:
+   ```bash
+   printf "Enter OVERLEAF_GIT_TOKEN (typing hidden): " && read -rs val && echo && mkdir -p "$HOME/.gemini/antigravity/plugin_data/overleaf" && umask 077 && node -e 'const fs=require("fs"); const p=process.env.HOME+"/.gemini/antigravity/plugin_data/overleaf/credentials.json"; fs.writeFileSync(p, JSON.stringify({OVERLEAF_GIT_TOKEN: process.argv[1].trim()}, null, 2)+"\n", {mode:0o600}); console.log("Saved to", p, "(len:", process.argv[1].trim().length, ")");' "$val" && unset val
+   ```
+   - Alternatively, export `OVERLEAF_GIT_TOKEN` in the environment that launches Antigravity, or store it in `<dataDir>/credentials.json` (mode `0600`).
    - For self-hosted Overleaf / Server Pro remotes, leave `authMode` as `"credential-helper"` (the default for non-`git.overleaf.com` hosts); `OVERLEAF_GIT_TOKEN` is **never** sent to custom hosts.
 3. Persistent plugin state lives in:
    `OVERLEAF_DATA_DIR` → expanded `PLUGIN_DATA` → `~/.antigravity-overleaf/` (mode `0700`).
@@ -43,7 +46,7 @@ Read, review, edit, highlight LLM-authored prose in color, and upload plots to *
 
 ## Free Overleaf Setup (No Paid Plan Required)
 
-Free `overleaf.com` accounts do not have official Git access. Leave the `overleaf` auth provider unconfigured and ask Antigravity to use one of two workflows (documented in [skills/overleaf/references/free-workflows.md](skills/overleaf/references/free-workflows.md)):
+Free `overleaf.com` accounts do not have official Git access. Skip the Git token step above and ask Antigravity to use one of two workflows (documented in [skills/overleaf/references/free-workflows.md](skills/overleaf/references/free-workflows.md)):
 
 - **Browser Mode:** Opens `https://www.overleaf.com/project` in Antigravity's built-in browser subagent. You sign in natively (SSO/MFA supported), review files read-only, approve any live edits after seeing a diff, and approve plot uploads (staged into `<Artifact Directory Path>/browser_sandbox/uploads/<filename>` for Overleaf's Upload dialog).
 - **ZIP Mode:** Download **Menu → Download → Source** from Overleaf, edit and diff locally (optionally tracked in a local Git snapshot), stage plots in your figures folder, and upload modified files back into Overleaf (preserving history and comments) or import as a new project ZIP.
@@ -115,5 +118,5 @@ npm test
    agy plugin validate --strict
    ```
 4. Verify `plugin.json` contains only supported top-level keys (`name`, `displayName`, `version`, `description`, `logo`, `suggestedPrompts`, `author`, `homepage`, `repository`, `disabled`), a lowercase kebab-case `name` (`overleaf`), and a valid 1:1 square `assets/logo.svg` with clean contrast on light and dark themes.
-5. Push the plugin bundle to a public GitHub repository (with `README.md`, `plugin.json`, `auth.json`, `mcp_config.json`, `package.json`, `assets/`, `rules/`, `skills/`, and `server/`).
+5. Push the plugin bundle to a public GitHub repository (with `README.md`, `LICENSE`, `plugin.json`, `mcp_config.json`, `package.json`, `assets/`, `rules/`, `skills/`, and `server/`).
 6. Submit the GitHub repository URL and plugin metadata through the Antigravity Agent Marketplace submission form.
