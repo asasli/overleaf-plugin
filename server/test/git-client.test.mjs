@@ -21,6 +21,7 @@ import {
   ASSET_HARD_CAP_BYTES,
   resolveAuthForProject,
   redactSecrets,
+  createAskpassScript,
   cloneProject,
   pullProject,
   getStatusAndDiff,
@@ -317,6 +318,61 @@ describe("auth scoping and secret redaction", () => {
     assert.equal(ASSET_SOFT_WARN_BYTES, 10 * 1024 * 1024);
     assert.equal(ASSET_HARD_CAP_BYTES, 50 * 1024 * 1024);
   });
+
+  it("scopes ephemeral GIT_ASKPASS prompts strictly to the allowed HTTPS host", () => {
+    const askpass = createAskpassScript();
+    try {
+      const mode = fs.statSync(askpass.scriptPath).mode & 0o777;
+      assert.equal(mode, 0o700);
+      const dirMode = fs.statSync(askpass.dir).mode & 0o777;
+      assert.equal(dirMode, 0o700);
+
+      const env = {
+        ...process.env,
+        OVERLEAF_ASKPASS_USER: "git",
+        OVERLEAF_ASKPASS_TOKEN: "olp_host_scoped_token",
+        OVERLEAF_ASKPASS_HOST: "git.overleaf.com",
+      };
+
+      const callAskpass = (prompt) =>
+        execFileSync(askpass.scriptPath, [prompt], {
+          env,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+
+      // Allowed exact host prompts
+      assert.equal(callAskpass("Username for 'https://git.overleaf.com': "), "git\n");
+      assert.equal(callAskpass("Password for 'https://git@git.overleaf.com': "), "olp_host_scoped_token\n");
+      assert.equal(callAskpass("Password for 'https://git@git.overleaf.com:443': "), "olp_host_scoped_token\n");
+
+      // Disallowed hosts, schemes, ports, userinfo spoofs, and path/query tricks
+      const rejectedPrompts = [
+        "Password for 'https://git.overleaf.com.evil.com': ",
+        "Password for 'https://git.overleaf.com@evil.com': ",
+        "Password for 'https://evil.com/git.overleaf.com': ",
+        "Password for 'https://evil.com?next=git.overleaf.com': ",
+        "Password for 'https://git.overleaf.com:8443': ",
+        "Password for 'http://git.overleaf.com': ",
+        "Username for 'https://evil.com': ",
+        "Password for 'https://git.overleaf.com",
+        "Enter passphrase:",
+      ];
+      for (const prompt of rejectedPrompts) {
+        assert.throws(
+          () => callAskpass(prompt),
+          (err) => {
+            assert.equal(err.status, 1);
+            assert.equal((err.stdout || "").includes("olp_host_scoped_token"), false);
+            return true;
+          },
+          `expected askpass to reject prompt: ${prompt}`,
+        );
+      }
+    } finally {
+      fs.rmSync(askpass.dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("git client operations", () => {
@@ -518,6 +574,70 @@ describe("git client operations", () => {
     assert.match(conflictFile, /Remote conflicting line/);
     const stashList = git(workDir, ["stash", "list"]);
     assert.ok(stashList.length > 0, "expected stash entry to be preserved on conflict");
+
+    // commitAndPush must refuse to commit or push unresolved conflict markers even when behind === 0
+    await assert.rejects(
+      () => commitAndPush(workDir, null, "Accidentally push conflict markers"),
+      /conflict/i,
+    );
+    const bareMainContent = git(bareDir, ["show", "refs/heads/main:main.tex"]);
+    assert.equal(bareMainContent.includes("<<<<<<<"), false);
+    assert.equal(bareMainContent.includes("Local conflicting line"), false);
+    // Conflict markers remain untouched locally for the user to resolve
+    assert.match(fs.readFileSync(localTex, "utf8"), /<<<<<<</);
+  });
+
+  it("preserves HEAD-tracked file when discarding AA conflict (scoped and full-repo)", async () => {
+    // Both remote and local independently add shared.tex
+    fs.writeFileSync(path.join(seedDir, "shared.tex"), "Remote version\n", "utf8");
+    git(seedDir, ["add", "shared.tex"]);
+    git(seedDir, ["commit", "-m", "Add remote shared.tex"]);
+    git(seedDir, ["push"]);
+
+    const localShared = path.join(workDir, "shared.tex");
+    fs.writeFileSync(localShared, "Local version\n", "utf8");
+    git(workDir, ["add", "shared.tex"]);
+    git(workDir, ["commit", "-m", "Add local shared.tex"]);
+
+    // Scoped discard on AA conflict
+    const conflictScoped = await pullProject(workDir, null);
+    assert.equal(conflictScoped.status, "conflict");
+    assert.match(git(workDir, ["status", "--porcelain=v1"]), /^AA shared\.tex$/m);
+
+    await discardChanges(workDir, "shared.tex");
+    assert.equal(fs.existsSync(localShared), true);
+    assert.equal(fs.readFileSync(localShared, "utf8"), "Local version\n");
+    assert.equal((await getStatusAndDiff(workDir, "shared.tex")).dirty, false);
+
+    // Abort unfinished merge, re-trigger AA conflict, and test full-repo discard
+    git(workDir, ["merge", "--abort"]);
+    const conflictFull = await pullProject(workDir, null);
+    assert.equal(conflictFull.status, "conflict");
+    assert.match(git(workDir, ["status", "--porcelain=v1"]), /^AA shared\.tex$/m);
+
+    await discardChanges(workDir);
+    assert.equal(fs.existsSync(localShared), true);
+    assert.equal(fs.readFileSync(localShared, "utf8"), "Local version\n");
+    assert.equal((await getStatusAndDiff(workDir)).dirty, false);
+  });
+
+  it("runs authenticated runGit path with ephemeral GIT_ASKPASS and cleans up temp dir", async () => {
+    const token = "olp_ephemeral_test_token_987";
+    const beforeDirs = new Set(
+      fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("overleaf-askpass-")),
+    );
+
+    const res = await pullProject(workDir, { username: "git", token });
+    assert.equal(res.status, "up_to_date");
+
+    const afterDirs = fs
+      .readdirSync(os.tmpdir())
+      .filter((name) => name.startsWith("overleaf-askpass-") && !beforeDirs.has(name));
+    assert.deepEqual(afterDirs, []);
+
+    const gitConfig = fs.readFileSync(path.join(workDir, ".git", "config"), "utf8");
+    assert.equal(gitConfig.includes(token), false);
+    assert.equal(gitConfig.includes("followRedirects"), false);
   });
 
   it("reports up_to_date and pulled statuses cleanly on clean repo", async () => {

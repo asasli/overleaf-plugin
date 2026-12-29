@@ -142,15 +142,47 @@ export function resolveAuthForProject(project, dataDir, env = process.env) {
   return null;
 }
 
-function createAskpassScript() {
+export function createAskpassScript() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overleaf-askpass-"));
   fs.chmodSync(dir, 0o700);
   const scriptPath = path.join(dir, "askpass.sh");
   const script = [
     "#!/bin/sh",
+    "prefix_user=\"Username for 'https://\"",
+    "prefix_pass=\"Password for 'https://\"",
     'case "$1" in',
-    '  *[Uu]sername*) printf \'%s\\n\' "$OVERLEAF_ASKPASS_USER" ;;',
-    '  *) printf \'%s\\n\' "$OVERLEAF_ASKPASS_TOKEN" ;;',
+    '  "$prefix_user"*)',
+    "    kind=user",
+    '    rest=${1#"$prefix_user"}',
+    "    ;;",
+    '  "$prefix_pass"*)',
+    "    kind=pass",
+    '    rest=${1#"$prefix_pass"}',
+    "    ;;",
+    "  *)",
+    "    exit 1",
+    "    ;;",
+    "esac",
+    'case "$rest" in',
+    '  *"\'"*) ;;',
+    "  *) exit 1 ;;",
+    "esac",
+    "authority=${rest%%\\'*}",
+    'case "$authority" in',
+    '  */*|*\\?*|*\\#*|*\\\\*|*" "*) exit 1 ;;',
+    "esac",
+    "hostport=${authority##*@}",
+    'case "$hostport" in',
+    '  "$OVERLEAF_ASKPASS_HOST"|"$OVERLEAF_ASKPASS_HOST:443")',
+    '    if [ "$kind" = user ]; then',
+    '      printf \'%s\\n\' "$OVERLEAF_ASKPASS_USER"',
+    "    else",
+    '      printf \'%s\\n\' "$OVERLEAF_ASKPASS_TOKEN"',
+    "    fi",
+    "    ;;",
+    "  *)",
+    "    exit 1",
+    "    ;;",
     "esac",
     "",
   ].join("\n");
@@ -165,6 +197,7 @@ function runGit(args, { cwd, auth = null, allowFailure = false } = {}) {
   delete env.OVERLEAF_GIT_TOKEN;
   delete env.OVERLEAF_ASKPASS_USER;
   delete env.OVERLEAF_ASKPASS_TOKEN;
+  delete env.OVERLEAF_ASKPASS_HOST;
   env.GIT_TERMINAL_PROMPT = "0";
 
   const secretsToRedact = [];
@@ -178,11 +211,26 @@ function runGit(args, { cwd, auth = null, allowFailure = false } = {}) {
   let askpass = null;
   let fullArgs = args;
   if (auth && typeof auth.token === "string" && auth.token.length > 0) {
+    const allowedHost = (
+      typeof auth.allowedHost === "string" && auth.allowedHost.trim()
+        ? auth.allowedHost.trim()
+        : "git.overleaf.com"
+    ).toLowerCase();
+    if (!/^[a-z0-9.-]+$/.test(allowedHost)) {
+      return Promise.reject(new Error(`Invalid auth allowedHost: "${allowedHost}".`));
+    }
     askpass = createAskpassScript();
     env.GIT_ASKPASS = askpass.scriptPath;
     env.OVERLEAF_ASKPASS_USER = auth.username || "git";
     env.OVERLEAF_ASKPASS_TOKEN = auth.token;
-    fullArgs = ["-c", "credential.helper=", ...args];
+    env.OVERLEAF_ASKPASS_HOST = allowedHost;
+    fullArgs = [
+      "-c",
+      "credential.helper=",
+      "-c",
+      "http.followRedirects=initial",
+      ...args,
+    ];
   }
 
   return new Promise((resolve, reject) => {
@@ -279,6 +327,14 @@ async function getStatusEntries(repoDir, scopedRelPath = null) {
 
 async function hasHeadCommit(repoDir) {
   const result = await runGit(["rev-parse", "--verify", "-q", "HEAD"], {
+    cwd: repoDir,
+    allowFailure: true,
+  });
+  return result.exitCode === 0;
+}
+
+async function existsInHead(repoDir, relPath) {
+  const result = await runGit(["cat-file", "-e", `HEAD:${relPath}`], {
     cwd: repoDir,
     allowFailure: true,
   });
@@ -758,8 +814,16 @@ export async function discardChanges(repoDir, relPath) {
       if (entry.origPath) {
         revertedSet.add(entry.origPath);
       }
-      if (entry.xy === "??" || entry.x === "A" || entry.xy === "AA" || entry.x === "R" || entry.x === "C") {
-        safeRemoveUntracked(repoDir, entry.path);
+      if (
+        entry.xy === "??" ||
+        entry.x === "A" ||
+        entry.y === "A" ||
+        entry.x === "R" ||
+        entry.x === "C"
+      ) {
+        if (!hasHead || !(await existsInHead(repoDir, entry.path))) {
+          safeRemoveUntracked(repoDir, entry.path);
+        }
       }
     }
   } else {
@@ -784,18 +848,29 @@ export async function discardChanges(repoDir, relPath) {
           if (entry.origPath && entry.x === "R") {
             await runGit(["checkout", "--", entry.origPath], { cwd: repoDir });
           }
+          if (await existsInHead(repoDir, entry.path)) {
+            await runGit(["checkout", "--", entry.path], { cwd: repoDir });
+          } else {
+            safeRemoveUntracked(repoDir, entry.path);
+          }
+        } else {
+          safeRemoveUntracked(repoDir, entry.path);
         }
-        safeRemoveUntracked(repoDir, entry.path);
         continue;
       }
 
-      if (entry.x === "A" || entry.xy === "AA") {
+      if (entry.x === "A" || entry.y === "A") {
         if (hasHead) {
           await runGit(["reset", "HEAD", "--", entry.path], { cwd: repoDir });
+          if (await existsInHead(repoDir, entry.path)) {
+            await runGit(["checkout", "--", entry.path], { cwd: repoDir });
+          } else {
+            safeRemoveUntracked(repoDir, entry.path);
+          }
         } else {
           await runGit(["rm", "-f", "--cached", "--", entry.path], { cwd: repoDir });
+          safeRemoveUntracked(repoDir, entry.path);
         }
-        safeRemoveUntracked(repoDir, entry.path);
         continue;
       }
 
@@ -833,6 +908,14 @@ export async function commitAndPush(repoDir, auth, commitMessage) {
   }
 
   const entries = await getStatusEntries(repoDir);
+  const conflicted = entries.filter((entry) => CONFLICT_XY_CODES.has(entry.xy));
+  if (conflicted.length > 0) {
+    const names = conflicted.map((entry) => entry.path).sort();
+    throw new Error(
+      `Unresolved merge conflicts detected in: ${names.join(", ")}. ` +
+        "Resolve all conflicts or discard changes before pushing.",
+    );
+  }
   const dirty = entries.length > 0;
 
   if (dirty) {
