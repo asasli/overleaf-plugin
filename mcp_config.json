@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "overleaf-git": {
+      "command": "node",
+      "args": [
+        "server/index.mjs"
+      ]
+    }
+  }
+}
