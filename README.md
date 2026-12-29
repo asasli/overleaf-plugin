@@ -15,7 +15,7 @@ Read, review, edit, highlight LLM-authored prose in color, and upload plots to *
 | Read-only by default | Enforced in MCP server (`mode: "read-only"`) | Enforced by plugin rules | Enforced by plugin rules |
 | Approval-gated writes / pushes | Persistent `overleaf_set_mode` + `overleaf_push(approvedByUser: true)` | Show diff & confirm before typing | Local diff & manual/approved re-upload |
 | Opt-in AI Color Mode (`\aiedit{...}`) | Auto-preamble + structural linter + `overleaf_manage_ai_edits` | Manual via `ai-color-latex.md` | Manual via `ai-color-latex.md` |
-| Plot & figure uploading | `overleaf_upload_asset` + auto `\graphicspath` + snippet | Browser Upload dialog (`browser_sandbox/uploads/`) | Copy into local figures folder |
+| Plot & figure uploading | `overleaf_upload_asset` + auto figures dir (from `\graphicspath`) + snippet | Browser Upload dialog (`browser_sandbox/uploads/`) | Copy into local figures folder |
 
 ## Requirements
 
@@ -87,7 +87,7 @@ Stage local plots/figures (`.png`, `.pdf`, `.svg`, `.jpg`, `.jpeg`, `.eps`, `.ti
 | `overleaf_remove_project` | Destructive | Unregister a project and optionally delete its local clone. |
 | `overleaf_set_mode` | Mode toggle | Persist `"read-only"` or `"read-write"` in `projects.json`. |
 | `overleaf_pull` | Sync | Fetch/pull updates (`strategy`: `"abort"` or `"stash_and_pull"`). |
-| `overleaf_list_files` | Read-only | List repository files (excluding `.git`). |
+| `overleaf_list_files` | Read-only | List repository files (excluding `.git` and `node_modules`). |
 | `overleaf_read_file` | Read-only | Read UTF-8 text files with optional `startLine` / `endLine`. |
 | `overleaf_get_structure` | Read-only | Detect `mainFile`, `figuresDir`, sections, includes, and `.bib` files. |
 | `overleaf_diff` | Read-only | Show dirty status, unified text diff, binary asset sizes, and untracked files. |
@@ -115,5 +115,5 @@ npm test
    agy plugin validate --strict
    ```
 4. Verify `plugin.json` contains only supported top-level keys (`name`, `displayName`, `version`, `description`, `logo`, `suggestedPrompts`, `author`, `homepage`, `repository`, `disabled`), a lowercase kebab-case `name` (`overleaf`), and a valid 1:1 square `assets/logo.svg` with clean contrast on light and dark themes.
-5. Push the plugin bundle to a public GitHub repository (with `README.md`, `plugin.json`, `auth.json`, `mcp_config.json`, `assets/`, `rules/`, `skills/`, and `server/`).
+5. Push the plugin bundle to a public GitHub repository (with `README.md`, `plugin.json`, `auth.json`, `mcp_config.json`, `package.json`, `assets/`, `rules/`, `skills/`, and `server/`).
 6. Submit the GitHub repository URL and plugin metadata through the Antigravity Agent Marketplace submission form.

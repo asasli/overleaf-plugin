@@ -130,6 +130,27 @@ describe("registry helpers", () => {
     assert.throws(() => normalizeOverleafUrl(""), /Invalid/i);
     assert.throws(() => normalizeOverleafUrl("-c core.sshCommand=evil"), /Invalid/i);
     assert.throws(() => normalizeOverleafUrl("javascript:alert(1)"), /Unsupported|Invalid/i);
+
+    assert.throws(
+      () => normalizeOverleafUrl("https://user:secret@overleaf.uni.edu/git/abc"),
+      (err) => /embedded credentials/i.test(err.message) && !err.message.includes("secret"),
+    );
+    assert.throws(
+      () => normalizeOverleafUrl("http://user:secret@overleaf.uni.edu/git/abc"),
+      (err) => /embedded credentials/i.test(err.message) && !err.message.includes("secret"),
+    );
+    assert.throws(
+      () => normalizeOverleafUrl(`https://user:secret@git.overleaf.com/${id}`),
+      (err) => /embedded credentials/i.test(err.message) && !err.message.includes("secret"),
+    );
+    assert.throws(
+      () => normalizeOverleafUrl("ssh://git:secret@overleaf.uni.edu/git/abc"),
+      (err) => /embedded passwords/i.test(err.message) && !err.message.includes("secret"),
+    );
+
+    const fromSsh = normalizeOverleafUrl("ssh://git@overleaf.uni.edu/git/abc");
+    assert.equal(fromSsh.gitUrl, "ssh://git@overleaf.uni.edu/git/abc");
+    assert.equal(fromSsh.defaultAuthMode, "credential-helper");
   });
 
   it("resolves data directory with OVERLEAF_DATA_DIR, PLUGIN_DATA, and home fallback", () => {
@@ -279,6 +300,24 @@ describe("auth scoping and secret redaction", () => {
     assert.equal(resolveAuthForProject(spoofedProject, tmpRoot, env), null);
     assert.equal(resolveAuthForProject(insecureHttpProject, tmpRoot, env), null);
 
+    const customPortProject = {
+      alias: "port-ol",
+      gitUrl: "https://git.overleaf.com:8443/65f1a2b3c4d5e6f7a8b9c0d1",
+      authMode: "overleaf-token",
+      tokenEnvVar: "OVERLEAF_GIT_TOKEN",
+    };
+    const defaultPortProject = {
+      alias: "port-443",
+      gitUrl: "https://git.overleaf.com:443/65f1a2b3c4d5e6f7a8b9c0d1",
+      authMode: "overleaf-token",
+      tokenEnvVar: "OVERLEAF_GIT_TOKEN",
+    };
+    assert.equal(resolveAuthForProject(customPortProject, tmpRoot, env), null);
+    assert.deepEqual(resolveAuthForProject(defaultPortProject, tmpRoot, env), {
+      username: "git",
+      token: "olp_super_secret_env_token",
+    });
+
     // credentials.json (0600) fallback when env var is absent
     const credsPath = path.join(tmpRoot, "credentials.json");
     fs.writeFileSync(
@@ -291,6 +330,27 @@ describe("auth scoping and secret redaction", () => {
       token: "olp_file_secret_token",
     });
     assert.equal(resolveAuthForProject(selfHostedProject, tmpRoot, {}), null);
+
+    // Custom tokenEnvVar must NOT fall back to credentials.json OVERLEAF_GIT_TOKEN
+    const customEnvProject = {
+      alias: "custom-env",
+      gitUrl: "https://git.overleaf.com/65f1a2b3c4d5e6f7a8b9c0d1",
+      authMode: "overleaf-token",
+      tokenEnvVar: "MY_PAPER_TOKEN",
+    };
+    assert.equal(resolveAuthForProject(customEnvProject, tmpRoot, {}), null);
+    fs.writeFileSync(
+      credsPath,
+      JSON.stringify({
+        OVERLEAF_GIT_TOKEN: "olp_file_secret_token",
+        MY_PAPER_TOKEN: "olp_custom_file_token",
+      }),
+      { mode: 0o600 },
+    );
+    assert.deepEqual(resolveAuthForProject(customEnvProject, tmpRoot, {}), {
+      username: "git",
+      token: "olp_custom_file_token",
+    });
 
     // Reject overly permissive credentials.json
     fs.chmodSync(credsPath, 0o644);
@@ -369,6 +429,17 @@ describe("auth scoping and secret redaction", () => {
           `expected askpass to reject prompt: ${prompt}`,
         );
       }
+
+      // Empty OVERLEAF_ASKPASS_HOST must exit 1
+      assert.throws(
+        () =>
+          execFileSync(askpass.scriptPath, ["Password for 'https://git.overleaf.com': "], {
+            env: { ...env, OVERLEAF_ASKPASS_HOST: "" },
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+          }),
+        (err) => err.status === 1 && !(err.stdout || "").includes("olp_host_scoped_token"),
+      );
     } finally {
       fs.rmSync(askpass.dir, { recursive: true, force: true });
     }
@@ -657,5 +728,110 @@ describe("git client operations", () => {
     assert.equal(pulled.behind, 0);
     assert.match(pulled.message, /Pulled 1 commit/);
     assert.match(fs.readFileSync(path.join(workDir, "main.tex"), "utf8"), /% remote note/);
+  });
+
+  it("strips custom tokenEnvVar from child git env and redacts raw and trimmed values on error", async () => {
+    const customVar = "CUSTOM_OL_TEST_TOKEN";
+    const trimmedSecret = "olp_custom_stripped_secret_42";
+    const paddedSecret = `  ${trimmedSecret}  `;
+    const prevValue = process.env[customVar];
+    process.env[customVar] = paddedSecret;
+
+    try {
+      const markerPath = path.join(tmpRoot, "hook-env-status.txt");
+      const hookPath = path.join(bareDir, "hooks", "pre-receive");
+      fs.writeFileSync(
+        hookPath,
+        [
+          "#!/bin/sh",
+          `if [ -n "\${${customVar}+x}" ]; then`,
+          `  echo "LEAKED" > "${markerPath}"`,
+          "else",
+          `  echo "STRIPPED" > "${markerPath}"`,
+          "fi",
+          `echo "remote echoed ${trimmedSecret}" >&2`,
+          "exit 1",
+          "",
+        ].join("\n"),
+        { encoding: "utf8", mode: 0o755 },
+      );
+
+      // 1. cloneProject redacts custom tokenEnvVar in error output
+      await assert.rejects(
+        () =>
+          cloneProject(
+            `file:///nonexistent/${trimmedSecret}`,
+            path.join(tmpRoot, "bad-clone"),
+            null,
+            { tokenEnvVar: customVar },
+          ),
+        (err) => !err.message.includes(trimmedSecret) && err.message.includes("[REDACTED]"),
+      );
+
+      // 2. commitAndPush strips custom tokenEnvVar from subprocess env AND redacts stderr
+      const texPath = path.join(workDir, "main.tex");
+      fs.writeFileSync(texPath, fs.readFileSync(texPath, "utf8") + "% custom token test\n", "utf8");
+      await assert.rejects(
+        () =>
+          commitAndPush(workDir, null, "Test hook env stripping", {
+            tokenEnvVar: customVar,
+          }),
+        (err) => !err.message.includes(trimmedSecret) && err.message.includes("[REDACTED]"),
+      );
+
+      assert.equal(fs.readFileSync(markerPath, "utf8").trim(), "STRIPPED");
+    } finally {
+      if (prevValue === undefined) {
+        delete process.env[customVar];
+      } else {
+        process.env[customVar] = prevValue;
+      }
+    }
+  });
+
+  it("returns binary placeholder excerpt for conflicting binary PNG files", async () => {
+    const remotePng = Buffer.concat([TINY_PNG, Buffer.from([0x00, 0x01, 0x02, 0x03])]);
+    const localPng = Buffer.concat([TINY_PNG, Buffer.from([0x00, 0x09, 0x08, 0x07])]);
+
+    fs.mkdirSync(path.join(seedDir, "figures"), { recursive: true });
+    fs.writeFileSync(path.join(seedDir, "figures", "plot.png"), remotePng);
+    git(seedDir, ["add", "figures/plot.png"]);
+    git(seedDir, ["commit", "-m", "Add remote plot.png"]);
+    git(seedDir, ["push"]);
+
+    fs.mkdirSync(path.join(workDir, "figures"), { recursive: true });
+    fs.writeFileSync(path.join(workDir, "figures", "plot.png"), localPng);
+    git(workDir, ["add", "figures/plot.png"]);
+    git(workDir, ["commit", "-m", "Add local plot.png"]);
+
+    const res = await pullProject(workDir, null);
+    assert.equal(res.status, "conflict");
+    assert.ok(res.conflictedFiles.includes("figures/plot.png"));
+    const detail = res.conflictDetails.find((item) => item.file === "figures/plot.png");
+    assert.ok(detail);
+    assert.equal(detail.excerpt, "(binary or unreadable conflicted file)");
+  });
+
+  it("returns status conflict and preserves stash on untracked file collision during stash_and_pull", async () => {
+    const remotePng = Buffer.concat([TINY_PNG, Buffer.from([0x00, 0xaa, 0xbb])]);
+    const localPng = Buffer.concat([TINY_PNG, Buffer.from([0x00, 0xcc, 0xdd])]);
+
+    fs.mkdirSync(path.join(seedDir, "figures"), { recursive: true });
+    fs.writeFileSync(path.join(seedDir, "figures", "collision.png"), remotePng);
+    git(seedDir, ["add", "figures/collision.png"]);
+    git(seedDir, ["commit", "-m", "Add remote collision.png"]);
+    git(seedDir, ["push"]);
+
+    fs.mkdirSync(path.join(workDir, "figures"), { recursive: true });
+    fs.writeFileSync(path.join(workDir, "figures", "collision.png"), localPng);
+
+    const res = await pullProject(workDir, null, "stash_and_pull");
+    assert.equal(res.status, "conflict");
+    assert.ok(res.conflictedFiles.includes("figures/collision.png"));
+    assert.ok(res.conflictDetails.some((item) => item.file === "figures/collision.png"));
+    assert.match(res.message, /stash entry was preserved/i);
+
+    const stashList = git(workDir, ["stash", "list"]);
+    assert.ok(stashList.length > 0, "expected stash entry to be preserved on untracked collision");
   });
 });

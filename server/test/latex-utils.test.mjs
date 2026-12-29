@@ -422,6 +422,62 @@ describe("findAiEdits and acceptAiEdits", () => {
   it("throws if acceptAiEdits is asked to unwrap an unbalanced \\aiedit{ span", () => {
     assert.throws(() => acceptAiEdits("Start \\aiedit{unclosed"), /unbalanced/i);
   });
+
+  it("handles inline \\verb and \\verb* across lint, find, accept, and structure parsing", () => {
+    const withVerbBrace = "\\aiedit{Use \\verb|{| to start a group.}";
+    assert.deepEqual(lintAiEditContent(withVerbBrace), { valid: true, errors: [] });
+    const braceEdits = findAiEdits(withVerbBrace, "main.tex");
+    assert.equal(braceEdits.length, 1);
+    assert.equal(braceEdits[0].innerText, "Use \\verb|{| to start a group.");
+    assert.equal(acceptAiEdits(withVerbBrace).content, "Use \\verb|{| to start a group.");
+
+    const withVerbPercent = "\\verb|%| \\aiedit{real edit}";
+    const pctEdits = findAiEdits(withVerbPercent, "main.tex");
+    assert.equal(pctEdits.length, 1);
+    assert.equal(pctEdits[0].innerText, "real edit");
+    assert.equal(acceptAiEdits(withVerbPercent).content, "\\verb|%| real edit");
+
+    const withVerbAiEdit = [
+      "\\verb|\\aiedit{example}|",
+      "\\verb*|\\aiedit{example}|",
+      "\\aiedit{kept}",
+    ].join("\n");
+    const verbEdits = findAiEdits(withVerbAiEdit, "main.tex");
+    assert.equal(verbEdits.length, 1);
+    assert.equal(verbEdits[0].innerText, "kept");
+    const accepted = acceptAiEdits(withVerbAiEdit);
+    assert.equal(accepted.acceptedCount, 1);
+    assert.equal(
+      accepted.content,
+      ["\\verb|\\aiedit{example}|", "\\verb*|\\aiedit{example}|", "kept"].join("\n"),
+    );
+
+    const withVerbStructural = "\\aiedit{Use \\verb|&|, \\verb|\\\\|, and \\verb|\\section{x}| safely.}";
+    assert.deepEqual(lintAiEditContent(withVerbStructural), { valid: true, errors: [] });
+
+    const withVerbCommentWrap = "Show \\verb|%| symbol.";
+    assert.equal(wrapPlainProse(withVerbCommentWrap), "\\aiedit{Show \\verb|%| symbol.}");
+
+    const repo = makeTempRepo({
+      "main.tex": [
+        "\\documentclass{article}",
+        "\\begin{document}",
+        "\\verb|\\section{Fake}|",
+        "\\verb|%| \\section{Real}",
+        "\\end{document}",
+      ].join("\n"),
+    });
+    const structure = parseLatexStructure(repo);
+    assert.deepEqual(structure.sections, [
+      { file: "main.tex", level: "section", title: "Real", line: 4 },
+    ]);
+
+    const withNegativeCount = ensureAiColorPreamble(
+      "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n",
+    ).content;
+    assert.equal(removeAiColorPreambleIfUnused(withNegativeCount, -1).removed, false);
+    assert.equal(removeAiColorPreambleIfUnused(withNegativeCount, Number.NaN).removed, false);
+  });
 });
 
 describe("lintAiEditContent", () => {

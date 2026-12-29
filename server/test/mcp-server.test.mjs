@@ -752,5 +752,64 @@ describe("overleaf-git MCP stdio server", () => {
     assert.equal(badAlias.isError, true);
     assert.doesNotMatch(badAlias.rawText, new RegExp(secretToken));
     assert.match(badAlias.rawText, /\[REDACTED\]/);
+
+    // Verify 0-byte empty file returns totalLines: 0, startLine: 0, endLine: 0.
+    const writeEmpty = await client.callTool("overleaf_write_file", {
+      alias: "paper",
+      path: "sections/empty.tex",
+      content: "",
+    });
+    assert.equal(writeEmpty.isError, false);
+    const readEmpty = await client.callTool("overleaf_read_file", {
+      alias: "paper",
+      path: "sections/empty.tex",
+    });
+    assert.equal(readEmpty.isError, false);
+    assert.equal(readEmpty.data.totalLines, 0);
+    assert.equal(readEmpty.data.startLine, 0);
+    assert.equal(readEmpty.data.endLine, 0);
+    assert.equal(readEmpty.data.content, "");
+
+    const readEmptySliced = await client.callTool("overleaf_read_file", {
+      alias: "paper",
+      path: "sections/empty.tex",
+      startLine: 1,
+      endLine: 5,
+    });
+    assert.equal(readEmptySliced.isError, false);
+    assert.equal(readEmptySliced.data.totalLines, 0);
+    assert.equal(readEmptySliced.data.startLine, 0);
+    assert.equal(readEmptySliced.data.endLine, 0);
+    assert.equal(readEmptySliced.data.content, "");
+  });
+
+  it("redacts trimmed form of whitespace-padded env token values in error output", async () => {
+    await client.close();
+    const trimmedToken = "olp_padded_secret_token_67890";
+    const customTrimmed = "olp_custom_padded_token_54321";
+    client = new McpTestClient({
+      OVERLEAF_DATA_DIR: dataDir,
+      OVERLEAF_GIT_TOKEN: `  ${trimmedToken}  \n`,
+      CUSTOM_PADDED_TOKEN: `\t${customTrimmed} `,
+    });
+    await client.request("initialize", { protocolVersion: "2024-11-05" });
+    await client.callTool("overleaf_add_project", { alias: "paper", urlOrId: fixture.bareUrl });
+
+    const errDefault = await client.callTool("overleaf_read_file", {
+      alias: "paper",
+      path: `../${trimmedToken}.tex`,
+    });
+    assert.equal(errDefault.isError, true);
+    assert.equal(errDefault.rawText.includes(trimmedToken), false);
+    assert.match(errDefault.rawText, /\[REDACTED\]/);
+
+    const errCustom = await client.callTool("overleaf_add_project", {
+      alias: "custom-padded",
+      urlOrId: `file:///nonexistent/${customTrimmed}`,
+      tokenEnvVar: "CUSTOM_PADDED_TOKEN",
+    });
+    assert.equal(errCustom.isError, true);
+    assert.equal(errCustom.rawText.includes(customTrimmed), false);
+    assert.match(errCustom.rawText, /\[REDACTED\]/);
   });
 });

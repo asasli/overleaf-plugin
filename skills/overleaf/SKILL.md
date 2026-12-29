@@ -31,7 +31,7 @@ Never ask for `overleaf_session2` cookies or undocumented APIs. If `overleaf_add
 3. Sync remote changes: `overleaf_pull(alias, strategy?)` (`strategy`: `"abort"` default, or `"stash_and_pull"` when local edits exist).
 4. Inspect structure and files:
    - `overleaf_get_structure(alias, mainFile?)` → returns `mainFile`, `figuresDir`, `sections`, `includes`, `bibFiles`.
-   - `overleaf_list_files(alias, path?)` → lists repository files (excluding `.git`).
+   - `overleaf_list_files(alias, path?)` → lists repository files (excluding `.git` and `node_modules`).
    - `overleaf_read_file(alias, path, startLine?, endLine?)` → reads UTF-8 text files, optionally sliced by line range.
    - `overleaf_manage_ai_edits(alias, action: "list", path?)` → inspects existing `\aiedit{...}` spans (works in `read-only`).
 

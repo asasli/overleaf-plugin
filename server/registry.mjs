@@ -66,6 +66,20 @@ export function normalizeOverleafUrl(urlOrId) {
     throw new Error(`Unsupported URL protocol: "${parsed.protocol}".`);
   }
 
+  if (
+    (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+    (parsed.username || parsed.password)
+  ) {
+    throw new Error(
+      `Embedded credentials are not allowed in "${parsed.protocol}" URLs. Use authMode "credential-helper" or a token environment variable instead.`,
+    );
+  }
+  if (parsed.protocol === "ssh:" && parsed.password) {
+    throw new Error(
+      'Embedded passwords are not allowed in "ssh:" URLs. Use SSH keys or authMode "credential-helper" instead.',
+    );
+  }
+
   const hostname = parsed.hostname ? parsed.hostname.toLowerCase() : null;
 
   if (

@@ -253,6 +253,7 @@ describe("Antigravity Overleaf plugin bundle", () => {
 
     const validTools = extractToolNamesFromServer();
     for (const docPath of [
+      "rules/AGENTS.md",
       "skills/overleaf/SKILL.md",
       "skills/overleaf/references/ai-color-latex.md",
       "skills/overleaf/references/free-workflows.md",

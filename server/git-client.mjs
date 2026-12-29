@@ -88,7 +88,11 @@ export function resolveAuthForProject(project, dataDir, env = process.env) {
     return null;
   }
 
-  if (parsed.protocol !== "https:" || parsed.hostname.toLowerCase() !== "git.overleaf.com") {
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.hostname.toLowerCase() !== "git.overleaf.com" ||
+    (parsed.port !== "" && parsed.port !== "443")
+  ) {
     return null;
   }
 
@@ -131,9 +135,7 @@ export function resolveAuthForProject(project, dataDir, env = process.env) {
   const rawFileToken =
     typeof parsedCreds[envVarName] === "string"
       ? parsedCreds[envVarName]
-      : typeof parsedCreds.OVERLEAF_GIT_TOKEN === "string"
-        ? parsedCreds.OVERLEAF_GIT_TOKEN
-        : "";
+      : "";
   const fileToken = rawFileToken.trim();
   if (fileToken) {
     return { username: "git", token: fileToken };
@@ -148,6 +150,7 @@ export function createAskpassScript() {
   const scriptPath = path.join(dir, "askpass.sh");
   const script = [
     "#!/bin/sh",
+    '[ -n "$OVERLEAF_ASKPASS_HOST" ] || exit 1',
     "prefix_user=\"Username for 'https://\"",
     "prefix_pass=\"Password for 'https://\"",
     'case "$1" in',
@@ -191,22 +194,62 @@ export function createAskpassScript() {
   return { dir, scriptPath };
 }
 
-function runGit(args, { cwd, auth = null, allowFailure = false } = {}) {
+function pushSecretWithTrimmed(target, value) {
+  if (typeof value === "string" && value.length > 0) {
+    target.push(value);
+    const trimmed = value.trim();
+    if (trimmed && trimmed !== value) {
+      target.push(trimmed);
+    }
+  }
+}
+
+function runGit(
+  args,
+  {
+    cwd,
+    auth = null,
+    allowFailure = false,
+    tokenEnvVar = null,
+    extraEnvVarsToStrip = [],
+    extraSecrets = [],
+  } = {},
+) {
   const env = { ...process.env };
-  // Never pass OVERLEAF_GIT_TOKEN implicitly to git subprocesses or non-Overleaf hosts.
-  delete env.OVERLEAF_GIT_TOKEN;
-  delete env.OVERLEAF_ASKPASS_USER;
-  delete env.OVERLEAF_ASKPASS_TOKEN;
-  delete env.OVERLEAF_ASKPASS_HOST;
-  env.GIT_TERMINAL_PROMPT = "0";
+  const varsToStrip = new Set([
+    "OVERLEAF_GIT_TOKEN",
+    "OVERLEAF_ASKPASS_USER",
+    "OVERLEAF_ASKPASS_TOKEN",
+    "OVERLEAF_ASKPASS_HOST",
+  ]);
+  if (typeof tokenEnvVar === "string" && tokenEnvVar.trim()) {
+    varsToStrip.add(tokenEnvVar.trim());
+  }
+  if (Array.isArray(extraEnvVarsToStrip)) {
+    for (const varName of extraEnvVarsToStrip) {
+      if (typeof varName === "string" && varName.trim()) {
+        varsToStrip.add(varName.trim());
+      }
+    }
+  }
 
   const secretsToRedact = [];
-  if (auth && typeof auth.token === "string" && auth.token.length > 0) {
-    secretsToRedact.push(auth.token);
+  if (auth && typeof auth.token === "string") {
+    pushSecretWithTrimmed(secretsToRedact, auth.token);
   }
-  if (typeof process.env.OVERLEAF_GIT_TOKEN === "string" && process.env.OVERLEAF_GIT_TOKEN) {
-    secretsToRedact.push(process.env.OVERLEAF_GIT_TOKEN);
+  if (Array.isArray(extraSecrets)) {
+    for (const secret of extraSecrets) {
+      pushSecretWithTrimmed(secretsToRedact, secret);
+    }
   }
+  // Never pass OVERLEAF_GIT_TOKEN or custom tokenEnvVar implicitly to git subprocesses.
+  for (const varName of varsToStrip) {
+    if (!varName.startsWith("OVERLEAF_ASKPASS_") && typeof process.env[varName] === "string") {
+      pushSecretWithTrimmed(secretsToRedact, process.env[varName]);
+    }
+    delete env[varName];
+  }
+  env.GIT_TERMINAL_PROMPT = "0";
 
   let askpass = null;
   let fullArgs = args;
@@ -422,15 +465,25 @@ async function collectConflictDetails(repoDir) {
     let excerpt = "";
     try {
       const absPath = resolveSafeRepoPath(repoDir, file);
-      const content = fs.readFileSync(absPath, "utf8");
-      const lines = content.split(/\r?\n/);
-      const startIdx = lines.findIndex((line) => line.startsWith("<<<<<<<"));
-      if (startIdx >= 0) {
-        const endIdx = lines.findIndex((line, idx) => idx > startIdx && line.startsWith(">>>>>>>"));
-        const sliceEnd = endIdx >= 0 ? Math.min(endIdx + 1, startIdx + 25) : startIdx + 15;
-        excerpt = lines.slice(Math.max(0, startIdx - 1), sliceEnd).join("\n");
+      const ext = path.extname(file).toLowerCase();
+      if (BINARY_ASSET_EXTENSIONS.has(ext)) {
+        excerpt = "(binary or unreadable conflicted file)";
       } else {
-        excerpt = lines.slice(0, 10).join("\n");
+        const buf = fs.readFileSync(absPath);
+        if (buf.includes(0)) {
+          excerpt = "(binary or unreadable conflicted file)";
+        } else {
+          const content = buf.toString("utf8");
+          const lines = content.split(/\r?\n/);
+          const startIdx = lines.findIndex((line) => line.startsWith("<<<<<<<"));
+          if (startIdx >= 0) {
+            const endIdx = lines.findIndex((line, idx) => idx > startIdx && line.startsWith(">>>>>>>"));
+            const sliceEnd = endIdx >= 0 ? Math.min(endIdx + 1, startIdx + 25) : startIdx + 15;
+            excerpt = lines.slice(Math.max(0, startIdx - 1), sliceEnd).join("\n");
+          } else {
+            excerpt = lines.slice(0, 10).join("\n");
+          }
+        }
       }
     } catch {
       excerpt = "(binary or unreadable conflicted file)";
@@ -441,14 +494,58 @@ async function collectConflictDetails(repoDir) {
   return { conflictedFiles, conflictDetails };
 }
 
+function parseStashPopCollisionFiles(output) {
+  if (typeof output !== "string" || !output) {
+    return [];
+  }
+  const files = new Set();
+  const lines = output.split(/\r?\n/);
+  let inUntrackedBlock = false;
+
+  for (const rawLine of lines) {
+    const alreadyExistsMatch = rawLine.match(/^\s*(.+?)\s+already exists, no checkout\s*$/);
+    if (alreadyExistsMatch && alreadyExistsMatch[1]) {
+      files.add(alreadyExistsMatch[1].trim());
+      continue;
+    }
+
+    if (/would be overwritten by (?:merge|checkout):/i.test(rawLine)) {
+      inUntrackedBlock = true;
+      continue;
+    }
+
+    if (inUntrackedBlock) {
+      if (/^\s+(.+)$/.test(rawLine)) {
+        const candidate = rawLine.trim();
+        if (candidate) {
+          files.add(candidate);
+        }
+      } else {
+        inUntrackedBlock = false;
+      }
+    }
+  }
+
+  return [...files].sort();
+}
+
+function buildRunGitOpts(options = {}) {
+  return {
+    tokenEnvVar: options?.tokenEnvVar ?? null,
+    extraEnvVarsToStrip: options?.extraEnvVarsToStrip ?? [],
+    extraSecrets: options?.extraSecrets ?? [],
+  };
+}
+
 /**
  * Clone a remote Overleaf or bare Git repository into repoDir.
  *
  * @param {string} gitUrl
  * @param {string} repoDir
  * @param {{ username: string, token: string } | null} auth
+ * @param {{ tokenEnvVar?: string | null, extraEnvVarsToStrip?: string[], extraSecrets?: string[] }} [options]
  */
-export async function cloneProject(gitUrl, repoDir, auth = null) {
+export async function cloneProject(gitUrl, repoDir, auth = null, options = {}) {
   if (typeof gitUrl !== "string" || !gitUrl.trim() || gitUrl.trim().startsWith("-")) {
     throw new Error("Invalid git URL for clone.");
   }
@@ -458,7 +555,10 @@ export async function cloneProject(gitUrl, repoDir, auth = null) {
 
   const resolvedRepoDir = path.resolve(repoDir);
   fs.mkdirSync(path.dirname(resolvedRepoDir), { recursive: true, mode: 0o700 });
-  await runGit(["clone", "--", gitUrl.trim(), resolvedRepoDir], { auth });
+  await runGit(["clone", "--", gitUrl.trim(), resolvedRepoDir], {
+    auth,
+    ...buildRunGitOpts(options),
+  });
 }
 
 /**
@@ -467,13 +567,15 @@ export async function cloneProject(gitUrl, repoDir, auth = null) {
  * @param {string} repoDir
  * @param {{ username: string, token: string } | null} auth
  * @param {"abort" | "stash_and_pull"} [strategy]
+ * @param {{ tokenEnvVar?: string | null, extraEnvVarsToStrip?: string[], extraSecrets?: string[] }} [options]
  */
-export async function pullProject(repoDir, auth = null, strategy = "abort") {
+export async function pullProject(repoDir, auth = null, strategy = "abort", options = {}) {
   if (strategy !== "abort" && strategy !== "stash_and_pull") {
     throw new Error(`Unsupported pull strategy "${strategy}". Use "abort" or "stash_and_pull".`);
   }
 
-  await runGit(["fetch", "--prune"], { cwd: repoDir, auth });
+  const runOpts = buildRunGitOpts(options);
+  await runGit(["fetch", "--prune"], { cwd: repoDir, auth, ...runOpts });
 
   const { hasUpstream, ahead, behind } = await getAheadBehind(repoDir);
   if (!hasUpstream) {
@@ -516,6 +618,7 @@ export async function pullProject(repoDir, auth = null, strategy = "abort") {
     const mergeRes = await runGit(["merge", "--no-edit", "@{u}"], {
       cwd: repoDir,
       allowFailure: true,
+      ...runOpts,
     });
     if (mergeRes.exitCode !== 0) {
       const { conflictedFiles, conflictDetails } = await collectConflictDetails(repoDir);
@@ -542,13 +645,17 @@ export async function pullProject(repoDir, auth = null, strategy = "abort") {
 
   // strategy === "stash_and_pull" with dirty tree and behind > 0
   const stashBefore = await getStashRef(repoDir);
-  await runGit(["stash", "push", "-u", "-m", "overleaf-plugin-auto-stash"], { cwd: repoDir });
+  await runGit(["stash", "push", "-u", "-m", "overleaf-plugin-auto-stash"], {
+    cwd: repoDir,
+    ...runOpts,
+  });
   const stashAfter = await getStashRef(repoDir);
   const createdStash = Boolean(stashAfter && stashAfter !== stashBefore);
 
   const mergeRes = await runGit(["merge", "--no-edit", "@{u}"], {
     cwd: repoDir,
     allowFailure: true,
+    ...runOpts,
   });
   if (mergeRes.exitCode !== 0) {
     const { conflictedFiles, conflictDetails } = await collectConflictDetails(repoDir);
@@ -571,7 +678,11 @@ export async function pullProject(repoDir, auth = null, strategy = "abort") {
   }
 
   if (createdStash) {
-    const popRes = await runGit(["stash", "pop"], { cwd: repoDir, allowFailure: true });
+    const popRes = await runGit(["stash", "pop"], {
+      cwd: repoDir,
+      allowFailure: true,
+      ...runOpts,
+    });
     if (popRes.exitCode !== 0) {
       const { conflictedFiles, conflictDetails } = await collectConflictDetails(repoDir);
       const updated = await getAheadBehind(repoDir);
@@ -584,6 +695,23 @@ export async function pullProject(repoDir, auth = null, strategy = "abort") {
           conflictDetails,
           message:
             `Conflict while reapplying local changes in: ${conflictedFiles.join(", ")}. ` +
+            "Stash entry was preserved so no work is lost.",
+        };
+      }
+      const collisionFiles = parseStashPopCollisionFiles(`${popRes.stderr}\n${popRes.stdout}`);
+      if (collisionFiles.length > 0) {
+        return {
+          status: "conflict",
+          ahead: updated.ahead,
+          behind: updated.behind,
+          conflictedFiles: collisionFiles,
+          conflictDetails: collisionFiles.map((file) => ({
+            file,
+            excerpt:
+              "Untracked local file collides with remote file; local version is preserved in git stash.",
+          })),
+          message:
+            `Conflict while reapplying local changes in: ${collisionFiles.join(", ")}. ` +
             "Stash entry was preserved so no work is lost.",
         };
       }
@@ -890,14 +1018,16 @@ export async function discardChanges(repoDir, relPath) {
  * @param {string} repoDir
  * @param {{ username: string, token: string } | null} auth
  * @param {string} commitMessage
+ * @param {{ tokenEnvVar?: string | null, extraEnvVarsToStrip?: string[], extraSecrets?: string[] }} [options]
  * @returns {Promise<{ commitHash: string, summary: string }>}
  */
-export async function commitAndPush(repoDir, auth, commitMessage) {
+export async function commitAndPush(repoDir, auth, commitMessage, options = {}) {
   if (typeof commitMessage !== "string" || !commitMessage.trim()) {
     throw new Error("A non-empty commit message is required to push.");
   }
 
-  await runGit(["fetch", "--prune"], { cwd: repoDir, auth });
+  const runOpts = buildRunGitOpts(options);
+  await runGit(["fetch", "--prune"], { cwd: repoDir, auth, ...runOpts });
 
   const { hasUpstream, ahead, behind } = await getAheadBehind(repoDir);
   if (hasUpstream && behind > 0) {
@@ -919,22 +1049,23 @@ export async function commitAndPush(repoDir, auth, commitMessage) {
   const dirty = entries.length > 0;
 
   if (dirty) {
-    await runGit(["add", "-A"], { cwd: repoDir });
-    await runGit(["commit", "-m", commitMessage.trim()], { cwd: repoDir });
+    await runGit(["add", "-A"], { cwd: repoDir, ...runOpts });
+    await runGit(["commit", "-m", commitMessage.trim()], { cwd: repoDir, ...runOpts });
   } else if (ahead === 0) {
     throw new Error("Nothing to commit or push.");
   }
 
-  const { stdout: hashOut } = await runGit(["rev-parse", "HEAD"], { cwd: repoDir });
+  const { stdout: hashOut } = await runGit(["rev-parse", "HEAD"], { cwd: repoDir, ...runOpts });
   const commitHash = hashOut.trim();
   const shortHash = commitHash.slice(0, 7);
 
   // Never pass --force / -f / --force-with-lease.
-  await runGit(["push"], { cwd: repoDir, auth });
+  await runGit(["push"], { cwd: repoDir, auth, ...runOpts });
 
   const statRes = await runGit(["show", "--stat", "--format=", "HEAD"], {
     cwd: repoDir,
     allowFailure: true,
+    ...runOpts,
   });
   const statLines = statRes.stdout
     .split(/\r?\n/)

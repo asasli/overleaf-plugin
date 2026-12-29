@@ -183,7 +183,8 @@ const TOOLS = [
   },
   {
     name: "overleaf_list_files",
-    description: "List files in a registered Overleaf project repository (excluding .git internals).",
+    description:
+      "List files in a registered Overleaf project repository (excluding .git and node_modules).",
     inputSchema: {
       type: "object",
       properties: {
@@ -495,6 +496,7 @@ function assertRepoExists(repoDir, alias) {
 }
 
 function collectFilesRecursive(repoDir, rootAbsDir, { extensionFilter = null } = {}) {
+  const realRepoDir = fs.realpathSync(repoDir);
   const results = [];
   function walk(dir) {
     let entries;
@@ -514,7 +516,7 @@ function collectFilesRecursive(repoDir, rootAbsDir, { extensionFilter = null } =
         if (extensionFilter && !entry.name.toLowerCase().endsWith(extensionFilter)) {
           continue;
         }
-        results.push(toPosixRelative(repoDir, fullPath));
+        results.push(path.relative(realRepoDir, fullPath).split(path.sep).join("/"));
       }
     }
   }
@@ -523,11 +525,22 @@ function collectFilesRecursive(repoDir, rootAbsDir, { extensionFilter = null } =
   return results;
 }
 
-function collectKnownSecrets(dataDir, extraSecrets = []) {
-  const secrets = [...extraSecrets];
-  if (typeof process.env.OVERLEAF_GIT_TOKEN === "string" && process.env.OVERLEAF_GIT_TOKEN) {
-    secrets.push(process.env.OVERLEAF_GIT_TOKEN);
+function pushSecretWithTrimmed(target, value) {
+  if (typeof value === "string" && value.length > 0) {
+    target.push(value);
+    const trimmed = value.trim();
+    if (trimmed && trimmed !== value) {
+      target.push(trimmed);
+    }
   }
+}
+
+function collectKnownSecrets(dataDir, extraSecrets = []) {
+  const secrets = [];
+  for (const secret of extraSecrets) {
+    pushSecretWithTrimmed(secrets, secret);
+  }
+  pushSecretWithTrimmed(secrets, process.env.OVERLEAF_GIT_TOKEN);
 
   try {
     const registry = loadRegistry(dataDir);
@@ -536,8 +549,8 @@ function collectKnownSecrets(dataDir, extraSecrets = []) {
         typeof project?.tokenEnvVar === "string" && project.tokenEnvVar.trim()
           ? project.tokenEnvVar.trim()
           : null;
-      if (envName && typeof process.env[envName] === "string" && process.env[envName]) {
-        secrets.push(process.env[envName]);
+      if (envName) {
+        pushSecretWithTrimmed(secrets, process.env[envName]);
       }
     }
   } catch {
@@ -551,9 +564,7 @@ function collectKnownSecrets(dataDir, extraSecrets = []) {
       const parsed = JSON.parse(fs.readFileSync(credsPath, "utf8"));
       if (isPlainObject(parsed)) {
         for (const value of Object.values(parsed)) {
-          if (typeof value === "string" && value.trim()) {
-            secrets.push(value.trim());
-          }
+          pushSecretWithTrimmed(secrets, value);
         }
       }
     }
@@ -728,7 +739,7 @@ const HANDLERS = {
 
     const auth = resolveAuthForProject(candidateEntry, dataDir);
     try {
-      await cloneProject(normalized.gitUrl, repoDir, auth);
+      await cloneProject(normalized.gitUrl, repoDir, auth, { tokenEnvVar });
 
       if (typeof args.mainFile === "string" && args.mainFile.trim()) {
         const absMain = resolveSafeRepoPath(repoDir, args.mainFile.trim());
@@ -795,7 +806,9 @@ const HANDLERS = {
     assertRepoExists(repoDir, alias);
     const strategy = args.strategy ?? "abort";
     const auth = resolveAuthForProject(project, dataDir);
-    const result = await pullProject(repoDir, auth, strategy);
+    const result = await pullProject(repoDir, auth, strategy, {
+      tokenEnvVar: project.tokenEnvVar,
+    });
     return { alias, ...result };
   },
 
@@ -827,9 +840,12 @@ const HANDLERS = {
     const relPath = toPosixRelative(repoDir, absPath);
     const fullContent = readTextFileChecked(absPath, relPath);
 
-    const rawLines = fullContent.split(/\r?\n/);
-    if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "" && /\r?\n$/.test(fullContent)) {
-      rawLines.pop();
+    let rawLines = [];
+    if (fullContent.length > 0) {
+      rawLines = fullContent.split(/\r?\n/);
+      if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "" && /\r?\n$/.test(fullContent)) {
+        rawLines.pop();
+      }
     }
     const totalLines = rawLines.length;
 
@@ -860,7 +876,7 @@ const HANDLERS = {
       alias,
       path: relPath,
       totalLines,
-      startLine,
+      startLine: totalLines > 0 ? startLine : 0,
       endLine: clampedEnd,
       content: slice.join("\n"),
     };
@@ -1262,7 +1278,9 @@ const HANDLERS = {
     }
 
     const auth = resolveAuthForProject(project, dataDir);
-    const result = await commitAndPush(repoDir, auth, args.commitMessage);
+    const result = await commitAndPush(repoDir, auth, args.commitMessage, {
+      tokenEnvVar: project.tokenEnvVar,
+    });
     return { alias, commitHash: result.commitHash, summary: result.summary };
   },
 };
@@ -1368,11 +1386,9 @@ async function handleMessage(rawLine) {
         const extraSecrets = [];
         if (
           typeof rawArgs.tokenEnvVar === "string" &&
-          ENV_VAR_NAME_RE.test(rawArgs.tokenEnvVar.trim()) &&
-          typeof process.env[rawArgs.tokenEnvVar.trim()] === "string" &&
-          process.env[rawArgs.tokenEnvVar.trim()]
+          ENV_VAR_NAME_RE.test(rawArgs.tokenEnvVar.trim())
         ) {
-          extraSecrets.push(process.env[rawArgs.tokenEnvVar.trim()]);
+          pushSecretWithTrimmed(extraSecrets, process.env[rawArgs.tokenEnvVar.trim()]);
         }
         const secrets = collectKnownSecrets(dataDir, extraSecrets);
         const safeMessage = redactSecrets(toolErr?.message ?? String(toolErr), secrets);

@@ -160,6 +160,34 @@ function readControlWord(text, backslashPos) {
   return { name: text.slice(backslashPos + 1, j), end: j };
 }
 
+function matchInlineVerb(text, pos) {
+  const len = text.length;
+  if (pos >= len || text.charCodeAt(pos) !== 92) return -1;
+  const { name, end } = readControlWord(text, pos);
+  if (name !== "verb") return -1;
+
+  let delimPos = end;
+  let starred = false;
+  if (delimPos < len && text.charCodeAt(delimPos) === 42) {
+    starred = true;
+    delimPos += 1;
+  }
+  if (delimPos >= len) return -1;
+
+  const delim = text.charCodeAt(delimPos);
+  if (delim === 10 || delim === 13) return -1;
+  if (!starred && isAsciiLetter(delim)) return -1;
+
+  let i = delimPos + 1;
+  while (i < len) {
+    const ch = text.charCodeAt(i);
+    if (ch === delim) return i + 1;
+    if (ch === 10 || ch === 13) return i;
+    i += 1;
+  }
+  return len;
+}
+
 function readBalancedBraces(text, openBracePos, line) {
   const len = text.length;
   const innerStart = openBracePos + 1;
@@ -187,6 +215,13 @@ function readBalancedBraces(text, openBracePos, line) {
         continue;
       }
       const { name, end } = readControlWord(text, i);
+      if (name === "verb") {
+        const verbEnd = matchInlineVerb(text, i);
+        if (verbEnd >= 0) {
+          i = verbEnd;
+          continue;
+        }
+      }
       if (name === "begin") {
         const env = tryReadEnvArg(text, end, curLine);
         if (env && VERBATIM_ENVS.has(env.envName)) {
@@ -352,6 +387,15 @@ function stripLatexComments(text) {
         continue;
       }
       const { name, end } = readControlWord(text, i);
+      if (name === "verb") {
+        const verbEnd = matchInlineVerb(text, i);
+        if (verbEnd >= 0) {
+          parts.push(text.slice(sliceStart, i));
+          i = verbEnd;
+          sliceStart = i;
+          continue;
+        }
+      }
       if (name === "begin") {
         const env = tryReadEnvArg(text, end, line);
         if (env && VERBATIM_ENVS.has(env.envName)) {
@@ -398,6 +442,13 @@ function findFirstUncommentedBeginDocument(texContent) {
         continue;
       }
       const { name, end } = readControlWord(texContent, i);
+      if (name === "verb") {
+        const verbEnd = matchInlineVerb(texContent, i);
+        if (verbEnd >= 0) {
+          i = verbEnd;
+          continue;
+        }
+      }
       if (name === "begin") {
         const env = tryReadEnvArg(texContent, end, line);
         if (env && env.envName === "document") {
@@ -443,6 +494,13 @@ function scanAiEdits(texContent) {
         continue;
       }
       const { name, end } = readControlWord(texContent, i);
+      if (name === "verb") {
+        const verbEnd = matchInlineVerb(texContent, i);
+        if (verbEnd >= 0) {
+          i = verbEnd;
+          continue;
+        }
+      }
       if (name === "begin") {
         const env = tryReadEnvArg(texContent, end, line);
         if (env && VERBATIM_ENVS.has(env.envName)) {
@@ -511,6 +569,13 @@ function findStructuralViolations(text, startLine, checkBraces = false) {
         continue;
       }
       const { name, end } = readControlWord(text, i);
+      if (name === "verb") {
+        const verbEnd = matchInlineVerb(text, i);
+        if (verbEnd >= 0) {
+          i = verbEnd;
+          continue;
+        }
+      }
       if (name === "begin") {
         const env = tryReadEnvArg(text, end, line);
         const label = env ? `\\begin{${env.envName}}` : "\\begin";
@@ -906,6 +971,13 @@ export function parseLatexStructure(repoDir, preferredMainFile) {
           continue;
         }
         const { name, end } = readControlWord(content, i);
+        if (name === "verb") {
+          const verbEnd = matchInlineVerb(content, i);
+          if (verbEnd >= 0) {
+            i = verbEnd;
+            continue;
+          }
+        }
         if (name === "begin") {
           const env = tryReadEnvArg(content, end, line);
           if (env && VERBATIM_ENVS.has(env.envName)) {
@@ -1330,6 +1402,18 @@ function findUnescapedCommentStart(lineText) {
   while (i < lineText.length) {
     const ch = lineText.charCodeAt(i);
     if (ch === 92) {
+      if (i + 1 < lineText.length && isAsciiLetter(lineText.charCodeAt(i + 1))) {
+        const { name, end } = readControlWord(lineText, i);
+        if (name === "verb") {
+          const verbEnd = matchInlineVerb(lineText, i);
+          if (verbEnd >= 0) {
+            i = verbEnd;
+            continue;
+          }
+        }
+        i = end;
+        continue;
+      }
       i += 2;
       continue;
     }
@@ -1350,7 +1434,7 @@ function findUnescapedCommentStart(lineText) {
  * @returns {{ content: string, removed: boolean }}
  */
 export function removeAiColorPreambleIfUnused(texContent, totalRemainingAcrossProject) {
-  if (totalRemainingAcrossProject > 0) {
+  if (totalRemainingAcrossProject !== 0) {
     return { content: texContent, removed: false };
   }
 
