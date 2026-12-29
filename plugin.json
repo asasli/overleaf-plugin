@@ -1,0 +1,18 @@
+{
+  "name": "overleaf",
+  "displayName": "Overleaf",
+  "version": "0.1.0",
+  "description": "Read, edit, and upload plots to Overleaf LaTeX projects via official Git MCP (Paid/Self-Hosted) or Browser/ZIP workflows (Free), with read-only defaults and opt-in colored AI edits.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Register my Overleaf paper in read-only mode and summarize its sections, figures directory, and bibliography.",
+    "Revise the abstract in my Overleaf project with AI Color Mode enabled and show me the diff before pushing.",
+    "Stage figures/ablation.png into my Overleaf project and prepare a figure block with a colored caption for approval."
+  ],
+  "author": {
+    "name": "Argyro Sasli",
+    "url": "https://github.com/asasli"
+  },
+  "homepage": "https://github.com/asasli/overleaf-plugin#readme",
+  "repository": "https://github.com/asasli/overleaf-plugin"
+}
