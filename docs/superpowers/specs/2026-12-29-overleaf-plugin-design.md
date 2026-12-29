@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-29
 **Status:** Approved
-**Target Repository:** `/Users/asasli/.gemini/antigravity/scratch/overleaf-plugin`
+**Target Repository:** `overleaf-plugin` (`https://github.com/asasli/overleaf-plugin`)
 
 ---
 
